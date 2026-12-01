@@ -180,21 +180,34 @@ function loadCollabProfile() {
   } catch {}
   return { name: 'Участник', color: CollabCore.PARTICIPANT_COLORS[0] };
 }
-const COLLAB_NET_KEY = 'sboard_collab_net_v1';
+const DEFAULT_RELAY_URL = 'wss://marcishkaboard-relay.marcishka-board.workers.dev';
+const COLLAB_NET_KEY = 'sboard_collab_net_v2';
+const LEGACY_COLLAB_NET_KEY = 'sboard_collab_net_v1';
 function loadCollabNetworkSettings() {
   try {
     const raw = localStorage.getItem(COLLAB_NET_KEY);
     if (raw) {
       const p = JSON.parse(raw);
       return {
-        relayUrl: String(p.relayUrl || '').trim(),
+        relayUrl: typeof p.relayUrl === 'string' ? p.relayUrl.trim() : DEFAULT_RELAY_URL,
         turnUrl: String(p.turnUrl || '').trim(),
         turnUser: String(p.turnUser || '').trim(),
         turnPass: String(p.turnPass || '').trim()
       };
     }
+    const legacyRaw = localStorage.getItem(LEGACY_COLLAB_NET_KEY);
+    if (legacyRaw) {
+      const lp = JSON.parse(legacyRaw);
+      const customRelay = String(lp.relayUrl || '').trim();
+      return {
+        relayUrl: customRelay || DEFAULT_RELAY_URL,
+        turnUrl: String(lp.turnUrl || '').trim(),
+        turnUser: String(lp.turnUser || '').trim(),
+        turnPass: String(lp.turnPass || '').trim()
+      };
+    }
   } catch {}
-  return { relayUrl: '', turnUrl: '', turnUser: '', turnPass: '' };
+  return { relayUrl: DEFAULT_RELAY_URL, turnUrl: '', turnUser: '', turnPass: '' };
 }
 let collabNetSettings = loadCollabNetworkSettings();
 
@@ -862,7 +875,8 @@ const collabManager = new CollabRTC.CollabRTCManager({
 function broadcastCursorNow(force = false) {
   if (!isCollabActive()) return;
   const now = performance.now();
-  if (!force && now - lastCursorBroadcastAt < 45) return;
+  const minInterval = collabManager.getTransportSummary() === 'custom-relay' ? 150 : 45;
+  if (!force && now - lastCursorBroadcastAt < minInterval) return;
   lastCursorBroadcastAt = now;
   collabManager.broadcast({
     type: 'cursor_state',
@@ -3732,7 +3746,8 @@ canvas.addEventListener('pointermove', (e) => {
       pts.push({ x: world.x, y: world.y });
       if (isCollabActive()) {
         const now = performance.now();
-        if (now - lastPaintPreviewAt >= 35 && collabState.lastSentStrokeIdx < pts.length) {
+        const strokeInterval = collabManager.getTransportSummary() === 'custom-relay' ? 70 : 35;
+        if (now - lastPaintPreviewAt >= strokeInterval && collabState.lastSentStrokeIdx < pts.length) {
           lastPaintPreviewAt = now;
           const deltaPts = pts.slice(collabState.lastSentStrokeIdx);
           collabState.lastSentStrokeIdx = pts.length;
@@ -3757,7 +3772,8 @@ canvas.addEventListener('pointermove', (e) => {
     activeLaser.createdAt = performance.now();
     if (isCollabActive()) {
       const now = performance.now();
-      if (now - lastLaserBroadcastAt >= 28 && collabState.lastSentLaserIdx < activeLaser.points.length) {
+      const laserInterval = collabManager.getTransportSummary() === 'custom-relay' ? 55 : 28;
+      if (now - lastLaserBroadcastAt >= laserInterval && collabState.lastSentLaserIdx < activeLaser.points.length) {
         lastLaserBroadcastAt = now;
         const deltaPts = activeLaser.points.slice(collabState.lastSentLaserIdx);
         collabState.lastSentLaserIdx = activeLaser.points.length;

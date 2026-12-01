@@ -883,15 +883,29 @@
               resolve();
             };
             const sendJoin = () => {
-              if (!settled && this.relay) this.relay.send({ type: 'JOIN_REQ', src: this.myPeerId, dst: 'host' });
+              if (!settled && this._opSeq === opSeq && this.relay) {
+                this.relay.send({ type: 'JOIN_REQ', src: this.myPeerId, dst: 'host' });
+              }
             };
             sendJoin();
-            const retryTimer = setInterval(sendJoin, 800);
+            const retryTimer = setInterval(() => {
+              if (this._opSeq !== opSeq) {
+                settled = true;
+                clearInterval(retryTimer);
+                clearTimeout(timeoutTimer);
+                return;
+              }
+              sendJoin();
+            }, 800);
             const timeoutTimer = setTimeout(() => {
               if (settled) return;
               settled = true;
               clearInterval(retryTimer);
               this._pendingHostAckResolve = null;
+              if (this._opSeq !== opSeq) {
+                reject(new Error('Подключение отменено'));
+                return;
+              }
               reject(new Error('Комната с таким кодом не найдена на Relay-сервере.'));
             }, 5000);
           });
