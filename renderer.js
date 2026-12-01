@@ -5574,12 +5574,22 @@ if (btnCollabLeave) {
     showCollabToast('Вы вышли из комнаты — возвращена ваша доска');
   });
 }
+let collabConnectBusy = false;
+function setCollabConnectBusy(busy) {
+  collabConnectBusy = Boolean(busy);
+  const hostBtn = document.getElementById('btn-collab-host-online');
+  const joinBtn = document.getElementById('btn-collab-join-online');
+  if (hostBtn) hostBtn.disabled = collabConnectBusy;
+  if (joinBtn) joinBtn.disabled = collabConnectBusy;
+}
 if (document.getElementById('btn-collab-host-online')) {
   document.getElementById('btn-collab-host-online').addEventListener('click', async () => {
+    if (collabConnectBusy) return;
     if (!ensureValidCollabName()) return;
     applyCollabNetFromInputs();
     if (isCollabActive()) leaveCollabRoom();
     collabState.hadInitialFullSync = false;
+    setCollabConnectBusy(true);
     try {
       collabSessionStatus.textContent = collabNetSettings.relayUrl
         ? 'Подключение к Relay-серверу…'
@@ -5593,6 +5603,8 @@ if (document.getElementById('btn-collab-host-online')) {
     } catch (err) {
       collabSessionStatus.textContent = err.message || 'Ошибка создания комнаты';
       showCollabToast(err.message || 'Не удалось создать онлайн-комнату');
+    } finally {
+      setCollabConnectBusy(false);
     }
   });
 }
@@ -5619,11 +5631,13 @@ if (btnCopyRoomLink) {
 }
 if (document.getElementById('btn-collab-join-online')) {
   document.getElementById('btn-collab-join-online').addEventListener('click', async () => {
+    if (collabConnectBusy) return;
     if (!ensureValidCollabName()) return;
     applyCollabNetFromInputs();
     if (isCollabActive()) leaveCollabRoom();
     collabState.hadInitialFullSync = false;
     const code = collabJoinCodeInput ? collabJoinCodeInput.value : '';
+    setCollabConnectBusy(true);
     try {
       collabSessionStatus.textContent = `Подключение к комнате ${CollabCore.normalizeRoomCode(code)}…`;
       await collabManager.joinRoomOnline(code);
@@ -5635,6 +5649,8 @@ if (document.getElementById('btn-collab-join-online')) {
     } catch (err) {
       collabSessionStatus.textContent = err.message || 'Ошибка подключения';
       showCollabToast(err.message || 'Ошибка подключения к комнате');
+    } finally {
+      setCollabConnectBusy(false);
     }
   });
 }

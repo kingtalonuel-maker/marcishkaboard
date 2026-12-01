@@ -120,7 +120,7 @@
         for (let i = 0; i < this.urls.length; i++) order.push(i);
       }
 
-      let lastErr = null;
+      const errors = [];
       for (const idx of order) {
         if (this._closed) break;
         try {
@@ -128,11 +128,17 @@
           this.brokerIndex = idx;
           return idx;
         } catch (err) {
-          lastErr = err;
+          errors.push(err?.message || String(err));
           this._closeWsOnly();
         }
       }
-      throw lastErr || new Error('Сервер сигналинга не ответил. Попробуйте прямой Offer/Answer код.');
+      if (this._closed) {
+        throw new Error('Подключение отменено');
+      }
+      if (errors.length <= 1) {
+        throw new Error(errors[0] || 'Сервер сигналинга не ответил. Попробуйте прямой Offer/Answer код.');
+      }
+      throw new Error(`Серверы сигналинга недоступны (${errors.join('; ')}). Если сеть режет WebSocket-порты, используйте Offer/Answer или Relay (порт 443).`);
     }
 
     _trySingleBroker(url, topic) {
@@ -144,7 +150,7 @@
         let stage = 'connecting';
         const timer = setTimeout(() => {
           if (stage !== 'ready') reject(new Error(`Таймаут сигналинга (${url})`));
-        }, 5000);
+        }, 3200);
 
         const fail = (err) => {
           clearTimeout(timer);
@@ -440,6 +446,7 @@
       this.relay = null;
       this.signalingUrls = options.signalingUrls || DEFAULT_MQTT_BROKERS;
       this.netSettings = { relayUrl: '', turnUrl: '', turnUser: '', turnPass: '' };
+      this._opSeq = 0;
     }
 
     setNetworkSettings(settings = {}) {
@@ -660,6 +667,7 @@
     }
 
     leave() {
+      this._opSeq += 1;
       if (this.active && this.relay) {
         try { this.relay.send({ type: 'PEER_LEAVE', src: this.myPeerId, dst: '*' }); } catch {}
       } else if (this.active && this.mqtt) {
@@ -784,11 +792,13 @@
 
     async hostRoomOnline(roomCode) {
       this.leave();
+      const opSeq = ++this._opSeq;
       this.active = true;
       this.role = 'owner';
       this.ownerId = this.myPeerId;
       const baseCode = CollabCore.normalizeRoomCode(roomCode) || CollabCore.generateRoomCode();
       const sec = await deriveRoomSecurity(baseCode);
+      if (this._opSeq !== opSeq) throw new Error('Подключение отменено');
 
       if (this.netSettings.relayUrl) {
         this.onStatus('hosting');
@@ -802,9 +812,10 @@
           );
           this.relay = relay;
           await relay.connect();
+          if (this._opSeq !== opSeq) throw new Error('Подключение отменено');
           this.roomCode = baseCode;
         } catch (err) {
-          this.leave();
+          if (this._opSeq === opSeq) this.leave();
           throw err;
         }
         this.onStatus(this.getTransportSummary());
@@ -823,9 +834,10 @@
         );
         this.mqtt = sig;
         const usedIdx = await sig.connectAndSubscribe(topic, null);
+        if (this._opSeq !== opSeq) throw new Error('Подключение отменено');
         this.roomCode = usedIdx > 0 ? `${baseCode}-B${usedIdx}` : baseCode;
       } catch (err) {
-        this.leave();
+        if (this._opSeq === opSeq) this.leave();
         throw err;
       }
       this.onStatus('hosting');
@@ -834,6 +846,7 @@
 
     async joinRoomOnline(roomCode) {
       this.leave();
+      const opSeq = ++this._opSeq;
       this.active = true;
       this.role = 'editor';
       const parsed = parseRoomCodeAndBroker(roomCode);
@@ -845,6 +858,7 @@
       this.ownerId = 'host';
       this.onStatus('connecting');
       const sec = await deriveRoomSecurity(parsed.baseCode);
+      if (this._opSeq !== opSeq) throw new Error('Подключение отменено');
 
       if (this.netSettings.relayUrl) {
         try {
@@ -857,6 +871,7 @@
           );
           this.relay = relay;
           await relay.connect();
+          if (this._opSeq !== opSeq) throw new Error('Подключение отменено');
 
           await new Promise((resolve, reject) => {
             let settled = false;
@@ -882,7 +897,7 @@
           });
           return;
         } catch (err) {
-          this.leave();
+          if (this._opSeq === opSeq) this.leave();
           throw err;
         }
       }
@@ -897,6 +912,7 @@
         );
         this.mqtt = sig;
         await sig.connectAndSubscribe(topic, parsed.brokerIndex);
+        if (this._opSeq !== opSeq) throw new Error('Подключение отменено');
 
         const pc = new RTCPeerConnection(this._getRtcConfig());
         const dc = pc.createDataChannel('marcishka-collab', { ordered: true });
@@ -907,7 +923,7 @@
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         await waitIceGathering(pc, 2200);
-        if (!this.active) {
+        if (!this.active || this._opSeq !== opSeq) {
           try { pc.close(); } catch {}
           return;
         }
@@ -946,12 +962,12 @@
             if (!done && dc.readyState !== 'open' && !pc.currentRemoteDescription) sendOffer();
           }, 3000);
           const timer = setTimeout(() => {
-            this.leave();
+            if (this._opSeq === opSeq) this.leave();
             finish(false, new Error('Не удалось установить прямой P2P канал (строгий NAT провайдера). Используйте прямой Offer/Answer код, свой бесплатный TURN или Cloudflare Worker Relay.'));
           }, 9500);
         });
       } catch (err) {
-        this.leave();
+        if (this._opSeq === opSeq) this.leave();
         throw err;
       }
     }
